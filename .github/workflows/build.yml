@@ -1,0 +1,27 @@
+name: Build EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requirements
+        run: pip install cryptography pyinstaller
+
+      - name: Build exe
+        run: pyinstaller --onefile --windowed --name FolderLocker folder_locker_gui.py
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: FolderLocker
+          path: dist/FolderLocker.exe
