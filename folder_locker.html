@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>قفل الفولدرات بكلمة سر</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --card:#ffffff; --text:#1c2333; --muted:#667085;
+    --primary:#3b5bdb; --primary-h:#2f49b3; --border:#d9deea;
+    --ok:#12805c; --err:#c92a2a; --field:#f8f9fd;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0f1320; --card:#181d30; --text:#e8ebf5; --muted:#9aa3ba;
+      --primary:#5c7cfa; --primary-h:#748ffc; --border:#2a3150;
+      --ok:#51cf9e; --err:#ff8787; --field:#12172a;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:var(--bg); color:var(--text);
+    font-family:"Segoe UI",Tahoma,Arial,sans-serif; padding:16px;
+  }
+  .card{
+    width:100%; max-width:480px; background:var(--card);
+    border:1px solid var(--border); border-radius:16px; padding:24px;
+    box-shadow:0 8px 30px rgba(0,0,0,.08);
+  }
+  h1{margin:0 0 4px; font-size:22px; text-align:center}
+  .sub{margin:0 0 18px; color:var(--muted); font-size:13px; text-align:center}
+  .tabs{display:flex; gap:8px; margin-bottom:18px}
+  .tab{
+    flex:1; padding:10px; border:1px solid var(--border); background:var(--field);
+    color:var(--text); border-radius:10px; cursor:pointer; font-size:15px; font-family:inherit;
+  }
+  .tab.active{background:var(--primary); color:#fff; border-color:var(--primary)}
+  .panel{display:none}
+  .panel.active{display:block}
+  label{display:block; margin:12px 0 6px; font-size:14px}
+  input[type=password]{
+    width:100%; padding:11px 12px; border:1px solid var(--border); border-radius:10px;
+    background:var(--field); color:var(--text); font-size:15px; font-family:inherit;
+  }
+  .pick{
+    display:block; padding:14px; border:2px dashed var(--border); border-radius:10px;
+    text-align:center; cursor:pointer; color:var(--muted); background:var(--field);
+  }
+  .pick:hover{border-color:var(--primary)}
+  .pick input{display:none}
+  .pick b{color:var(--text)}
+  button.go{
+    width:100%; margin-top:18px; padding:12px; border:0; border-radius:10px;
+    background:var(--primary); color:#fff; font-size:16px; cursor:pointer; font-family:inherit;
+  }
+  button.go:hover{background:var(--primary-h)}
+  button.go:disabled{opacity:.6; cursor:wait}
+  .msg{margin-top:14px; font-size:14px; min-height:20px; text-align:center; line-height:1.6}
+  .msg.ok{color:var(--ok)} .msg.err{color:var(--err)}
+  .note{
+    margin-top:16px; padding:10px 12px; font-size:12.5px; color:var(--muted);
+    background:var(--field); border-radius:10px; line-height:1.7;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🔒 قفل الفولدرات</h1>
+  <p class="sub">تشفير AES-256 — كل حاجة بتحصل على جهازك ومفيش حاجة بتترفع لأي مكان</p>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="lock">قفل فولدر</button>
+    <button class="tab" data-tab="unlock">فتح فولدر</button>
+  </div>
+
+  <!-- قفل -->
+  <div class="panel active" id="lock">
+    <label class="pick">
+      <input type="file" id="folderInput" webkitdirectory directory multiple>
+      <span id="folderLabel">📁 اضغط واختار الفولدر</span>
+    </label>
+    <label for="pw1">كلمة السر</label>
+    <input type="password" id="pw1" autocomplete="new-password">
+    <label for="pw2">تأكيد كلمة السر</label>
+    <input type="password" id="pw2" autocomplete="new-password">
+    <button class="go" id="lockBtn">قفل وتنزيل الملف المشفّر</button>
+  </div>
+
+  <!-- فتح -->
+  <div class="panel" id="unlock">
+    <label class="pick">
+      <input type="file" id="lockedInput" accept=".locked">
+      <span id="lockedLabel">📄 اضغط واختار ملف .locked</span>
+    </label>
+    <label for="pw3">كلمة السر</label>
+    <input type="password" id="pw3" autocomplete="current-password">
+    <button class="go" id="unlockBtn">فتح وتنزيل الفولدر (ملف ZIP)</button>
+  </div>
+
+  <div class="msg" id="msg"></div>
+
+  <div class="note">
+    ⚠️ لو نسيت كلمة السر مفيش أي طريقة لاسترجاع الملفات.<br>
+    ⚠️ المتصفح مش بيقدر يمسح الفولدر الأصلي، امسحه بنفسك بعد ما تتأكد إن الملف المشفّر اتفتح سليم.<br>
+    ⚠️ الفولدرات الكبيرة جدًا بتتحمّل في الذاكرة، فجرّب الأول على فولدر صغير.
+  </div>
+</div>
+
+<script>
+"use strict";
+const MAGIC = new TextEncoder().encode("FLK2");
+const ITER = 600000;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const $ = id => document.getElementById(id);
+
+/* ---------- واجهة ---------- */
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === t.dataset.tab));
+  say("");
+}));
+
+function say(text, kind){
+  const m = $("msg");
+  m.textContent = text;
+  m.className = "msg" + (kind ? " " + kind : "");
+}
+
+$("folderInput").addEventListener("change", e => {
+  const f = e.target.files;
+  $("folderLabel").innerHTML = f.length
+    ? "📁 <b>" + escapeHtml(f[0].webkitRelativePath.split("/")[0]) + "</b> — " + f.length + " ملف"
+    : "📁 اضغط واختار الفولدر";
+});
+$("lockedInput").addEventListener("change", e => {
+  const f = e.target.files[0];
+  $("lockedLabel").innerHTML = f ? "📄 <b>" + escapeHtml(f.name) + "</b>" : "📄 اضغط واختار ملف .locked";
+});
+function escapeHtml(s){
+  return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+/* ---------- تشفير ---------- */
+async function deriveKey(password, salt){
+  const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {name:"PBKDF2", salt, iterations:ITER, hash:"SHA-256"},
+    base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]
+  );
+}
+
+function download(blob, name){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+/* ---------- قفل ---------- */
+$("lockBtn").addEventListener("click", async () => {
+  const files = [...$("folderInput").files];
+  const p1 = $("pw1").value, p2 = $("pw2").value;
+  if (!files.length) return say("اختار فولدر الأول.", "err");
+  if (p1.length < 6) return say("كلمة السر قصيرة، اكتب 6 حروف على الأقل.", "err");
+  if (p1 !== p2) return say("كلمتين السر مش متطابقين.", "err");
+
+  const btn = $("lockBtn");
+  btn.disabled = true;
+  try {
+    say("جاري قراءة الملفات...");
+    const folderName = files[0].webkitRelativePath.split("/")[0];
+    const header = enc.encode(JSON.stringify(
+      files.map(f => ({p: f.webkitRelativePath, s: f.size}))
+    ));
+    const total = 4 + header.length + files.reduce((a, f) => a + f.size, 0);
+    const plain = new Uint8Array(total);
+    new DataView(plain.buffer).setUint32(0, header.length);
+    plain.set(header, 4);
+    let off = 4 + header.length;
+    for (const f of files){
+      plain.set(new Uint8Array(await f.arrayBuffer()), off);
+      off += f.size;
+    }
+
+    say("جاري التشفير (ممكن ياخد ثواني)...");
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveKey(p1, salt);
+    const ct = new Uint8Array(await crypto.subtle.encrypt(
+      {name:"AES-GCM", iv, additionalData: MAGIC}, key, plain
+    ));
+
+    download(new Blob([MAGIC, salt, iv, ct], {type:"application/octet-stream"}), folderName + ".locked");
+    say("✅ تم القفل — اتنزل الملف " + folderName + ".locked", "ok");
+    $("pw1").value = $("pw2").value = "";
+  } catch (e){
+    say("حصل خطأ: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- فتح ---------- */
+$("unlockBtn").addEventListener("click", async () => {
+  const file = $("lockedInput").files[0];
+  const pw = $("pw3").value;
+  if (!file) return say("اختار ملف .locked الأول.", "err");
+  if (!pw) return say("اكتب كلمة السر.", "err");
+
+  const btn = $("unlockBtn");
+  btn.disabled = true;
+  try {
+    say("جاري فك التشفير...");
+    const data = new Uint8Array(await file.arrayBuffer());
+    for (let i = 0; i < 4; i++){
+      if (data[i] !== MAGIC[i]) throw new Error("الملف ده مش مشفّر بالبرنامج ده.");
+    }
+    const salt = data.slice(4, 20), iv = data.slice(20, 32), ct = data.slice(32);
+    const key = await deriveKey(pw, salt);
+
+    let plain;
+    try {
+      plain = new Uint8Array(await crypto.subtle.decrypt(
+        {name:"AES-GCM", iv, additionalData: MAGIC}, key, ct
+      ));
+    } catch {
+      throw new Error("كلمة السر غلط (أو الملف تالف).");
+    }
+
+    const hLen = new DataView(plain.buffer).getUint32(0);
+    const header = JSON.parse(dec.decode(plain.subarray(4, 4 + hLen)));
+    let off = 4 + hLen;
+    const entries = header.map(h => {
+      const e = {name: h.p, data: plain.subarray(off, off + h.s)};
+      off += h.s;
+      return e;
+    });
+
+    const baseName = file.name.replace(/\.locked$/i, "") || "folder";
+    download(buildZip(entries), baseName + ".zip");
+    say("✅ تم الفتح — فك ضغط ملف " + baseName + ".zip وهتلاقي الفولدر", "ok");
+    $("pw3").value = "";
+  } catch (e){
+    say(e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- كاتب ZIP بسيط (بدون ضغط) ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++){
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf){
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildZip(entries){
+  const parts = [], central = [];
+  let offset = 0;
+  for (const e of entries){
+    const name = enc.encode(e.name);
+    const crc = crc32(e.data), size = e.data.length;
+
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true);
+    lh.setUint16(4, 20, true);
+    lh.setUint16(6, 0x0800, true);        // أسماء UTF-8
+    lh.setUint16(8, 0, true);             // بدون ضغط
+    lh.setUint16(10, 0, true);
+    lh.setUint16(12, 33, true);           // 1980-01-01
+    lh.setUint32(14, crc, true);
+    lh.setUint32(18, size, true);
+    lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true);
+    lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, e.data);
+
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true);
+    ch.setUint16(4, 20, true);
+    ch.setUint16(6, 20, true);
+    ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true);
+    ch.setUint16(12, 0, true);
+    ch.setUint16(14, 33, true);
+    ch.setUint32(16, crc, true);
+    ch.setUint32(20, size, true);
+    ch.setUint32(24, size, true);
+    ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true);
+  end.setUint32(12, cdSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], {type:"application/zip"});
+}
+</script>
+</body>
+</html>
